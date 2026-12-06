@@ -124,8 +124,8 @@ function stockAdvice(){
 const tabs={dash:'Dashboard',sell:'New Sale',find:'Find Stock',today:"Today's Sales",inv:'Inventory',hist:'Sales History',pend:'Pending',cust:'Customers',fc:'Forecast',set:'Settings'};
 const SALES_TABS=['sell','find','today'];
 const hashPin=p=>{let h=5381;for(const c of 'ns|'+p)h=((h<<5)+h+c.charCodeAt(0))>>>0;return String(h)};
-let owner=!db.settings.pin;
-let tab=owner?'dash':'sell',cart=[];
+let owner=false;
+let tab='sell',cart=[];
 const allowed=t=>owner||SALES_TABS.includes(t);
 function nav(){
   const st=db.settings;document.title=st.shop;
@@ -144,7 +144,20 @@ function checkPin(){
   else{$('#pe').textContent='Wrong PIN';$('#pin').value=''}
 }
 function setPin(){const v=$('#pn').value.trim();if(!/^\d{4,6}$/.test(v)){alert('PIN must be 4 to 6 digits');return}db.settings.pin=hashPin(v);save();alert('Owner PIN set. Tap "Lock" at the top to hand the phone to your salesman.');render()}
-function removePin(){if(confirm('Remove the owner PIN? Anyone will get full access.')){delete db.settings.pin;save();render()}}
+function needPin(){
+  if(db.settings.pin)return;
+  getModal().innerHTML=`<div class="card" style="max-width:340px;margin:50px auto"><h3>Create owner PIN</h3>
+  <p class="note">Only you will see sales totals, profit, costs and settings. Your salesman will see only New Sale, Find Stock and Today's Sales.</p>
+  <div class="row"><label>New PIN (4-6 digits)<input id="np1" type="password" inputmode="numeric" maxlength="6" style="width:130px"></label>
+  <label>Repeat PIN<input id="np2" type="password" inputmode="numeric" maxlength="6" style="width:130px"></label></div>
+  <div id="ne" class="bad"></div><button class="b" onclick="firstPin()">Save PIN</button></div>`;
+}
+function firstPin(){
+  const a=$('#np1').value.trim(),b=$('#np2').value.trim();
+  if(!/^\d{4,6}$/.test(a)){$('#ne').textContent='PIN must be 4 to 6 digits';return}
+  if(a!==b){$('#ne').textContent='PINs do not match';return}
+  db.settings.pin=hashPin(a);save();owner=true;tab='dash';$('#modal').classList.add('hide');render();
+}
 // ----- find stock (salesman) -----
 let fq='',fcat='';
 function findTab(){
@@ -560,8 +573,8 @@ function set(){
   <label>CSR share of each sale (%)<input id="st6" type="number" step="any" min="0" value="${st.csr}" style="width:90px"></label>
   <button class="b" onclick="saveSt()">Save</button></div><p class="note">1 point = ₹1. Example: 2% cashback on a ₹2,000 bill gives 40 points.</p></div>
   <div class="card" style="margin-top:14px"><h3>Salesman access</h3>
-  <p class="note">${st.pin?'Owner PIN is set. Tap <b>Lock</b> at the top before handing the phone to your salesman — he will only see New Sale, Find Stock and Today\'s Sales.':'Set a PIN to lock the app for your salesman. Without a PIN, everyone sees everything.'}</p>
-  <div class="row"><label>${st.pin?'New owner PIN':'Owner PIN (4-6 digits)'}<input id="pn" type="password" inputmode="numeric" maxlength="6" style="width:120px"></label><button class="b" onclick="setPin()">${st.pin?'Change PIN':'Set PIN'}</button>${st.pin?'<button class="b g" onclick="removePin()">Remove PIN</button>':''}</div>
+  <p class="note">The app always opens in salesman view (New Sale, Find Stock, Today\'s Sales). Everything else needs your PIN. Tap <b>Lock</b> at the top when you are done.</p>
+  <div class="row"><label>New owner PIN (4-6 digits)<input id="pn" type="password" inputmode="numeric" maxlength="6" style="width:120px"></label><button class="b" onclick="setPin()">Change PIN</button></div>
   <label class="note"><input type="checkbox" ${st.lockPrice?'checked':''} onchange="db.settings.lockPrice=this.checked;save()"> Salesman cannot change price or give discount</label></div>
   <div class="card" style="margin-top:14px"><h3>Salesmen</h3><div class="row">${db.salesmen.map((n,k)=>`<span class="pill">${esc(n)} <a href="#" onclick="rmSm(${k});return false">✕</a></span>`).join(' ')}</div>
   <div class="row"><label>New salesman<input id="nsm"></label><button class="b" onclick="addSm()">Add</button></div></div>
@@ -572,9 +585,9 @@ function set(){
 function saveSt(){const st=db.settings;st.shop=$('#st1').value.trim()||'Naidu Sir';st.phone=$('#st2').value.trim();st.cc=$('#st3').value.replace(/\D/g,'')||'91';st.earn=Math.max(0,+$('#st4').value||0);st.cap=Math.min(100,Math.max(0,+$('#st5').value||0));st.csr=Math.max(0,+$('#st6').value||0);save();alert('Saved');nav()}
 function addSm(){const n=$('#nsm').value.trim();if(n&&!db.salesmen.includes(n)){db.salesmen.push(n);save();render()}}
 function rmSm(k){if(db.salesmen.length>1){db.salesmen.splice(k,1);save();render()}}
-function restore(el){const f=el.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.items||!d.sales)throw 0;if(confirm('Replace current data with backup?')){db=d;fixDb();save();render()}}catch(e){alert('Invalid backup file')}};r.readAsText(f)}
+function restore(el){const f=el.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.items||!d.sales)throw 0;if(confirm('Replace current data with backup?')){db=d;fixDb();save();owner=false;tab='sell';render();needPin()}}catch(e){alert('Invalid backup file')}};r.readAsText(f)}
 
-render();
+render();needPin();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 </script>
