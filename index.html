@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Store Tracker</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2b6cb0">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1c2230;--mut:#6b7385;--line:#e3e6ec;--pri:#2b6cb0;--ok:#1e8e5a;--bad:#c53030;--warn:#b7791f}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--pri);color:#fff;padding:12px 16px;font-size:18px;font-weight:600}
+nav{display:flex;gap:4px;padding:8px 12px;background:#fff;border-bottom:1px solid var(--line);overflow-x:auto;position:sticky;top:0;z-index:5}
+nav button{border:0;background:none;padding:8px 14px;border-radius:6px;font-size:14px;cursor:pointer;color:var(--mut);white-space:nowrap}
+nav button.on{background:var(--pri);color:#fff}
+main{padding:14px;max-width:1100px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+.kpi .l{color:var(--mut);font-size:12px}.kpi .v{font-size:22px;font-weight:700;margin-top:2px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+h3{margin:0 0 8px;font-size:15px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:12px;color:var(--mut);font-weight:600}
+td.n,th.n{text-align:right}
+.wrap{overflow-x:auto}
+input,select{padding:7px 9px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;max-width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:10px}
+.row label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+button.b{background:var(--pri);color:#fff;border:0;padding:8px 14px;border-radius:6px;cursor:pointer;font:inherit}
+button.b.g{background:#fff;color:var(--ink);border:1px solid var(--line)}
+button.b.r{background:var(--bad)}
+button.sm{padding:3px 8px;font-size:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+.bars{display:flex;align-items:flex-end;gap:6px;height:140px;padding-top:8px}
+.bars div{flex:1;text-align:center;font-size:10px;color:var(--mut);display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.bars i{display:block;background:var(--pri);border-radius:3px 3px 0 0;min-height:2px}
+.bars i.f{background:#90cdf4}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#edf2f7}
+.hide{display:none}
+.note{color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<header>🏪 Store Tracker</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+
+<script>
+// ---------- storage ----------
+const KEY='storeTrackerV1';
+let db;
+try{db=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){db=null}
+db=db||{items:[],sales:[],salesmen:['Salesman 1'],moves:[],seq:1};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}};
+const uid=()=>db.seq++;
+const $=(s,e=document)=>e.querySelector(s);
+const money=n=>'₹'+(Math.round((+n||0)*100)/100).toLocaleString('en-IN',{maximumFractionDigits:2});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ymd=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const today=()=>ymd(new Date());
+const item=id=>db.items.find(i=>i.id==id);
+const CATS=['Shoes','Sports Shoes','Sandals','Chappals','Slippers','Socks','Other'];
+const cats=()=>[...new Set([...CATS,...db.items.map(i=>i.category).filter(Boolean)])];
+const grp=i=>[i.brand,i.name,i.color].filter(Boolean).join(' · ');
+const dn=i=>grp(i)+(i.size?' / Size '+i.size:'');
+const ikey=(n,b,c,z)=>[b,n,c,z].map(x=>String(x??'').trim().toLowerCase()).join('|');
+const ikeyOf=i=>ikey(i.name,i.brand,i.color,i.size);
+const sizeSort=(a,b)=>String(a.size).localeCompare(String(b.size),undefined,{numeric:true});
+
+// ---------- derived ----------
+const saleTotal=s=>s.lines.reduce((a,l)=>a+l.qty*l.price,0)-(s.discount||0);
+const saleProfit=s=>s.lines.reduce((a,l)=>a+l.qty*(l.price-l.cost),0)-(s.discount||0);
+function sum(sales){return sales.reduce((a,s)=>{a.total+=saleTotal(s);a.profit+=saleProfit(s);a.upi+=s.upi;a.cash+=s.cash;a.credit+=s.credit||0;a.n++;return a},{total:0,profit:0,upi:0,cash:0,credit:0,n:0})}
+function dailySeries(days){ // [{date,total,profit}] last N days incl. today
+  const out=[];const map={};
+  db.sales.forEach(s=>{const k=s.date;(map[k]=map[k]||{total:0,profit:0});map[k].total+=saleTotal(s);map[k].profit+=saleProfit(s)});
+  for(let i=days-1;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const k=ymd(d);out.push({date:k,dow:d.getDay(),...(map[k]||{total:0,profit:0})})}
+  return out;
+}
+
+// ---------- forecast ----------
+function forecast(n=7){
+  const first=db.sales.length?db.sales.map(s=>s.date).sort()[0]:null;
+  if(!first)return null;
+  const span=Math.min(56,Math.max(1,Math.round((new Date(today())-new Date(first))/864e5)+1));
+  const hist=dailySeries(span);
+  const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+  const allT=avg(hist.map(h=>h.total)),allP=avg(hist.map(h=>h.profit));
+  let growth=0;
+  if(hist.length>=14){
+    const l=avg(hist.slice(-7).map(h=>h.total)),p=avg(hist.slice(-14,-7).map(h=>h.total));
+    if(p>0)growth=Math.max(-.3,Math.min(.3,l/p-1));
+  }
+  const useDow=hist.length>=14;
+  const res=[];
+  for(let i=1;i<=n;i++){
+    const d=new Date();d.setDate(d.getDate()+i);
+    let t=allT,p=allP;
+    if(useDow){const same=hist.filter(h=>h.dow==d.getDay());if(same.length){t=avg(same.map(h=>h.total));p=avg(same.map(h=>h.profit))}}
+    res.push({date:ymd(d),dow:d.getDay(),total:t*(1+growth),profit:p*(1+growth)});
+  }
+  return {res,growth,span,method:useDow?'weekday pattern + recent trend':'simple daily average (needs 14 days of sales for weekday pattern)'};
+}
+function stockAdvice(){
+  const days=14,cut=new Date();cut.setDate(cut.getDate()-days+1);const c=ymd(cut);
+  const sold={};
+  db.sales.filter(s=>s.date>=c).forEach(s=>s.lines.forEach(l=>sold[l.itemId]=(sold[l.itemId]||0)+l.qty));
+  return db.items.map(i=>{const rate=(sold[i.id]||0)/days;return {i,rate,left:rate>0?i.stock/rate:null,need:Math.max(0,Math.ceil(rate*7-i.stock))}})
+   .filter(x=>x.rate>0).sort((a,b)=>(a.left??1e9)-(b.left??1e9));
+}
+
+// ---------- ui ----------
+const tabs={dash:'Dashboard',sell:'New Sale',inv:'Inventory',hist:'Sales History',pend:'Pending',fc:'Forecast',set:'Settings'};
+let tab='dash',cart=[];
+function nav(){$('#nav').innerHTML=Object.entries(tabs).map(([k,v])=>`<button class="${k==tab?'on':''}" onclick="go('${k}')">${v}</button>`).join('')}
+function go(t){tab=t;render()}
+function render(){nav();$('#main').innerHTML=({dash,sell,inv,hist,pend,fc,set})[tab]();if(tab=='sell')updCart()}
+const kpi=(l,v,c='')=>`<div class="card kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
+
+function dash(){
+  const t=sum(db.sales.filter(s=>s.date==today()));
+  const m=sum(db.sales.filter(s=>s.date.slice(0,7)==today().slice(0,7)));
+  const low=db.items.filter(i=>i.stock<=(i.reorder||0));
+  const bySm={};db.sales.filter(s=>s.date==today()).forEach(s=>{(bySm[s.salesman]=bySm[s.salesman]||[]).push(s)});
+  const ser=dailySeries(14),mx=Math.max(1,...ser.map(x=>x.total));
+  const stockVal=db.items.reduce((a,i)=>a+i.stock*i.cost,0);
+  return `<div class="grid">
+   ${kpi('Today sold',money(t.total))}${kpi('Today profit',money(t.profit),'ok')}
+   ${kpi('Today via UPI',money(t.upi))}${kpi('Today via Cash',money(t.cash))}
+   ${kpi('Total pending (all customers)',money(db.sales.reduce((a,x)=>a+(x.credit||0),0)),'warn')}${kpi('Bills today',t.n)}</div>
+   <div class="grid">${kpi('This month sold',money(m.total))}${kpi('This month profit',money(m.profit),'ok')}${kpi('Stock value (at cost)',money(stockVal))}${kpi('Items in store',db.items.length)}</div>
+   <div class="two"><div class="card"><h3>Last 14 days sales</h3><div class="bars">${ser.map(x=>`<div title="${x.date}: ${money(x.total)}"><i style="height:${x.total/mx*100}%"></i>${x.date.slice(8)}</div>`).join('')}</div></div>
+   <div class="card"><h3>Today by salesman</h3>${Object.keys(bySm).length?`<table><tr><th>Salesman</th><th class="n">Bills</th><th class="n">Sold</th><th class="n">Profit</th></tr>${Object.entries(bySm).map(([n,a])=>{const s=sum(a);return `<tr><td>${esc(n)}</td><td class="n">${s.n}</td><td class="n">${money(s.total)}</td><td class="n">${money(s.profit)}</td></tr>`}).join('')}</table>`:'<p class="note">No sales yet today.</p>'}</div></div>
+   <div class="card" style="margin-top:14px"><h3>Sales by category (this month)</h3>${catTable()}</div>
+   <div class="card" style="margin-top:14px"><h3>Low stock ${low.length?`<span class="pill bad">${low.length}</span>`:''}</h3>${low.length?`<table><tr><th>Item</th><th class="n">In stock</th><th class="n">Reorder at</th></tr>${low.map(i=>`<tr><td>${esc(dn(i))}</td><td class="n bad">${i.stock}</td><td class="n">${i.reorder||0}</td></tr>`).join('')}</table>`:'<p class="note">All items above reorder level.</p>'}</div>`;
+}
+
+function catTable(){
+  const m=today().slice(0,7),g={};
+  db.sales.filter(s=>s.date.slice(0,7)==m).forEach(s=>s.lines.forEach(l=>{const c=l.cat||item(l.itemId)?.category||'Other';const x=g[c]=g[c]||{q:0,a:0,p:0};x.q+=l.qty;x.a+=l.qty*l.price;x.p+=l.qty*(l.price-l.cost)}));
+  const e=Object.entries(g).sort((a,b)=>b[1].a-a[1].a);
+  return e.length?`<table><tr><th>Category</th><th class="n">Pairs/units</th><th class="n">Sold</th><th class="n">Profit</th></tr>${e.map(([c,x])=>`<tr><td>${esc(c)}</td><td class="n">${x.q}</td><td class="n">${money(x.a)}</td><td class="n ok">${money(x.p)}</td></tr>`).join('')}</table>`:'<p class="note">No sales this month.</p>';
+}
+// ----- sell -----
+function sell(){
+  if(!db.items.length)return `<div class="card">Add items in <b>Inventory</b> first.</div>`;
+  return `<div class="two"><div class="card"><h3>Add item to bill</h3>
+   <div class="row"><label>Category<select id="sg" onchange="pickCat()"><option value="">All</option>${cats().filter(c=>db.items.some(i=>(i.category||'Other')==c)).map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>
+   <label>Product<select id="si" onchange="pickSize()"></select></label>
+   <label>Size<select id="ss" onchange="pickItem()"></select></label>
+   <label>Qty<input id="sq" type="number" min="1" value="1" style="width:70px"></label>
+   <label>Price ₹<input id="sp" type="number" min="0" step="any" style="width:90px"></label>
+   <button class="b" onclick="addLine()">Add</button></div></div>
+   <div class="card"><h3>Bill</h3><div id="cartbox"></div></div></div>`;
+}
+function pickCat(){
+  const g=$('#sg').value;
+  $('#si').innerHTML=[...new Set(db.items.filter(i=>!g||(i.category||'Other')==g).map(grp))].map(x=>`<option>${esc(x)}</option>`).join('');pickSize();
+}
+function pickSize(){
+  const v=db.items.filter(i=>grp(i)==$('#si').value&&(!$('#sg').value||(i.category||'Other')==$('#sg').value)).sort(sizeSort);
+  $('#ss').innerHTML=v.map(i=>`<option value="${i.id}">${esc(i.size||'-')} (${i.stock} left)</option>`).join('');pickItem();
+}
+function pickItem(){const i=item($('#ss').value);if(i)$('#sp').value=i.price}
+function addLine(){
+  const i=item($('#ss').value),q=+$('#sq').value,p=+$('#sp').value;
+  if(!i||q<=0||p<0)return;
+  const have=q+cart.filter(l=>l.itemId==i.id).reduce((a,l)=>a+l.qty,0);
+  if(have>i.stock&&!confirm(`Only ${i.stock} in stock. Add anyway?`))return;
+  cart.push({itemId:i.id,cat:i.category||'Other',name:dn(i),qty:q,price:p,cost:i.cost});updCart();
+}
+function updCart(){
+  const box=$('#cartbox');if(!box)return;
+  if($('#si')&&!$('#ss').value)pickCat();
+  const sub=cart.reduce((a,l)=>a+l.qty*l.price,0);
+  box.innerHTML=`<div class="wrap"><table><tr><th>Item</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th><th></th></tr>
+  ${cart.map((l,k)=>`<tr><td>${esc(l.name)}</td><td class="n">${l.qty}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty*l.price)}</td><td><button class="b g sm" onclick="cart.splice(${k},1);updCart()">✕</button></td></tr>`).join('')||'<tr><td colspan=5 class="note">Empty</td></tr>'}</table></div>
+  <div class="row" style="margin-top:10px"><label class="${db.salesmen.length==1?'hide':''}">Salesman<select id="sm">${db.salesmen.map(n=>`<option>${esc(n)}</option>`).join('')}</select></label>
+  <label>Discount ₹<input id="sd" type="number" min="0" value="0" style="width:80px" oninput="calc()"></label>
+  <label>Amount received via<select id="pm" onchange="calc()"><option value="cash">Cash</option><option value="upi">UPI</option><option value="split">Both (UPI + Cash)</option><option value="credit">Pay later / part pending</option></select></label></div>
+  <div class="row" id="splitbox"><label>UPI ₹<input id="su" type="number" min="0" step="any" style="width:100px" oninput="calc(1)"></label><label>Cash ₹<input id="sc" type="number" min="0" step="any" style="width:100px" oninput="calc(2)"></label></div>
+<div class="row"><label>Customer name / phone (needed if pending)<input id="cu" style="width:240px" list="custs"><datalist id="custs">${[...new Set(db.sales.map(x=>x.customer).filter(Boolean))].map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label></div>
+  <h3>Total: <span id="tot">${money(sub)}</span></h3><div id="chk" class="note"></div>
+  <button class="b" onclick="finish()" ${cart.length?'':'disabled'}>Complete sale</button>`;
+  calc();
+}
+function calc(from){
+  const sub=cart.reduce((a,l)=>a+l.qty*l.price,0),d=+$('#sd').value||0,tot=Math.max(0,sub-d),pm=$('#pm').value;
+  $('#tot').textContent=money(tot);
+  const sb=$('#splitbox'),su=$('#su'),sc=$('#sc');
+  sb.classList.toggle('hide',pm=='cash'||pm=='upi');
+  if(pm=='split'||pm=='credit'){
+    if(from==1&&pm=='split')sc.value=Math.max(0,+(tot-(+su.value||0)).toFixed(2));
+    else if(from==2&&pm=='split')su.value=Math.max(0,+(tot-(+sc.value||0)).toFixed(2));
+    else if(!from&&pm=='split'&&!su.value&&!sc.value){su.value=0;sc.value=tot}
+  }
+  const p=getPay(tot);$('#chk').innerHTML=`UPI ${money(p.upi)} · Cash ${money(p.cash)}${p.credit?` · <b class="warn">Pending ${money(p.credit)}</b>`:''}${p.err?` · <b class="bad">${p.err}</b>`:''}`;
+}
+function getPay(tot){
+  const pm=$('#pm').value;let upi=0,cash=0,credit=0,err='';
+  if(pm=='cash')cash=tot;else if(pm=='upi')upi=tot;
+  else{upi=+$('#su').value||0;cash=+$('#sc').value||0;credit=+(tot-upi-cash).toFixed(2);
+    if(pm=='split'&&Math.abs(credit)>0.009)err='UPI + Cash must equal total';
+    if(credit<-0.009)err='Paid more than total'}
+  return {upi,cash,credit:Math.max(0,credit),err};
+}
+function finish(){
+  const tot=Math.max(0,cart.reduce((a,l)=>a+l.qty*l.price,0)-(+$('#sd').value||0));
+  const p=getPay(tot);if(p.err){alert(p.err);return}
+  if(p.credit>0&&!$('#cu').value.trim()){alert('Enter the customer name/phone to track the pending amount.');return}
+  const s={id:uid(),date:today(),time:new Date().toTimeString().slice(0,5),salesman:$('#sm').value,customer:$('#cu').value.trim().replace(/\s+/g,' '),payments:[],
+    lines:cart.map(l=>({...l})),discount:+$('#sd').value||0,mode:$('#pm').value,upi:p.upi,cash:p.cash,credit:p.credit};
+  s.lines.forEach(l=>{const i=item(l.itemId);if(i)i.stock-=l.qty});
+  db.sales.push(s);save();cart=[];alert('Sale saved: '+money(tot));go('dash');
+}
+
+// ----- inventory -----
+function inv(){
+  return `<div class="card"><h3>Bulk upload from Excel</h3>
+  <div class="row"><label>Excel (.xlsx) or CSV file<input type="file" id="xf" accept=".xlsx,.csv" onchange="readFile(this)"></label>
+  <button class="b g" onclick="template()">Download template</button></div>
+  <p class="note">Columns: Category (shoes/sandals/chappals/socks...), Brand, <b>Name</b>, Color, Size, SKU, <b>Cost</b>, <b>Selling Price</b>, <b>Stock</b>, Reorder. One row per size (leave Size empty for items like socks). Existing items (same brand, name, color, size) get prices updated and the Stock quantity <b>added</b> to what you have.</p>
+  <div id="imp"></div></div>
+  <div class="card" style="margin-top:14px"><h3>Add / update item</h3><div class="row">
+  <label>Category<input id="ig" list="catl" value="Shoes" style="width:110px"><datalist id="catl">${cats().map(c=>`<option>${esc(c)}</option>`).join("")}</datalist></label><label>Brand<input id="ib" style="width:100px"></label><label>Model / name<input id="in"></label><label>Color<input id="iw" style="width:90px"></label><label>Sizes (6,7,8,9 or 6:5,7:10; blank if none)<input id="iz" style="width:190px"></label><label>SKU / code<input id="ik" style="width:100px"></label>
+  <label>Cost ₹<input id="ic" type="number" step="any" style="width:90px"></label><label>Sell ₹<input id="ip" type="number" step="any" style="width:90px"></label>
+  <label>Pairs per size (default)<input id="is" type="number" value="0" style="width:90px"></label><label>Reorder at<input id="ir" type="number" value="5" style="width:80px"></label>
+  <button class="b" onclick="addItem()">Save item</button></div><p class="note">Saving a name that already exists updates its prices/reorder level; stock is only added via "+ Stock".</p></div>
+  <div class="card wrap" style="margin-top:14px"><table><tr><th>Product</th><th>Category</th><th>Size</th><th>SKU</th><th class="n">Cost</th><th class="n">Sell</th><th class="n">Margin</th><th class="n">Stock</th><th class="n">Sold (all)</th><th></th></tr>
+  ${db.items.slice().sort((a,b)=>(a.category||'').localeCompare(b.category||'')||grp(a).localeCompare(grp(b))||sizeSort(a,b)).map(i=>{const sold=db.sales.reduce((a,s)=>a+s.lines.filter(l=>l.itemId==i.id).reduce((x,l)=>x+l.qty,0),0);
+   return `<tr><td>${esc(grp(i))}</td><td>${esc(i.category||'Other')}</td><td>${esc(i.size)}</td><td>${esc(i.sku)}</td><td class="n">${money(i.cost)}</td><td class="n">${money(i.price)}</td><td class="n">${i.price?Math.round((i.price-i.cost)/i.price*100):0}%</td>
+   <td class="n ${i.stock<=(i.reorder||0)?'bad':''}">${i.stock}</td><td class="n">${sold}</td>
+   <td><button class="b g sm" onclick="addStock(${i.id})">+ Stock</button> <button class="b g sm" onclick="delItem(${i.id})">Delete</button></td></tr>`}).join('')||'<tr><td colspan=10 class="note">No items yet.</td></tr>'}</table></div>`;
+}
+// ---- bulk import ----
+let impRows=[];
+function template(){dl('inventory-template.csv','Category,Brand,Name,Color,Size,SKU,Cost,Selling Price,Stock,Reorder\nShoes,Nike,Air Max,Black,8,AM-B8,2500,3999,6,2\nSandals,Bata,Comfort,Brown,7,BC-7,400,699,10,3\nChappals,Paragon,Daily,Blue,9,PD-9,150,249,20,5\nSocks,Generic,Cotton,White,,SK-W,40,79,50,10\n','text/csv')}
+function parseCSV(t){
+  const rows=[];let r=[],c='',q=false;
+  for(let i=0;i<t.length;i++){const ch=t[i];
+    if(q){if(ch=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=ch}
+    else if(ch=='"')q=true;else if(ch==','){r.push(c);c=''}
+    else if(ch=='\n'||ch=='\r'){if(ch=='\r'&&t[i+1]=='\n')i++;r.push(c);rows.push(r);r=[];c=''}
+    else c+=ch}
+  if(c||r.length){r.push(c);rows.push(r)}return rows;
+}
+async function inflate(u8){return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
+async function unzip(buf){
+  const v=new DataView(buf),u8=new Uint8Array(buf),files={};
+  let e=buf.byteLength-22;while(e>=0&&v.getUint32(e,true)!=0x06054b50)e--;
+  if(e<0)throw new Error('Not a valid .xlsx file');
+  let n=v.getUint16(e+10,true),p=v.getUint32(e+16,true);
+  for(let k=0;k<n;k++){
+    const method=v.getUint16(p+10,true),cs=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),el=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),lo=v.getUint32(p+42,true);
+    const name=new TextDecoder().decode(u8.subarray(p+46,p+46+nl));
+    if(/^xl\/(sharedStrings\.xml|worksheets\/[^/]+\.xml|workbook\.xml)$/.test(name)){
+      const ds=lo+30+v.getUint16(lo+26,true)+v.getUint16(lo+28,true),raw=u8.subarray(ds,ds+cs);
+      files[name]=new TextDecoder().decode(method==0?raw:await inflate(raw));
+    }
+    p+=46+nl+el+cl;
+  }
+  return files;
+}
+async function parseXLSX(buf){
+  const f=await unzip(buf),dp=new DOMParser();
+  const xml=s=>dp.parseFromString(s,'application/xml');
+  const ss=f['xl/sharedStrings.xml']?[...xml(f['xl/sharedStrings.xml']).getElementsByTagName('si')].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join('')):[];
+  const sheet=f['xl/worksheets/sheet1.xml']||f[Object.keys(f).find(k=>k.startsWith('xl/worksheets/'))];
+  if(!sheet)throw new Error('No worksheet found');
+  const rows=[];
+  [...xml(sheet).getElementsByTagName('c')].forEach(c=>{
+    const ref=c.getAttribute('r'),m=/^([A-Z]+)(\d+)$/.exec(ref);if(!m)return;
+    let col=0;for(const ch of m[1])col=col*26+ch.charCodeAt(0)-64;col--;
+    const ri=+m[2]-1,t=c.getAttribute('t'),vEl=c.getElementsByTagName('v')[0];
+    let val='';
+    if(t=='s'&&vEl)val=ss[+vEl.textContent]??'';
+    else if(t=='inlineStr')val=[...c.getElementsByTagName('t')].map(x=>x.textContent).join('');
+    else if(vEl)val=vEl.textContent;
+    (rows[ri]=rows[ri]||[])[col]=val;
+  });
+  return rows.filter(Boolean);
+}
+async function readFile(el){
+  const file=el.files[0];if(!file)return;
+  try{
+    const rows=/\.csv$/i.test(file.name)?parseCSV(await file.text()):await parseXLSX(await file.arrayBuffer());
+    buildPreview(rows);
+  }catch(e){$('#imp').innerHTML=`<p class="bad">Could not read file: ${esc(e.message)}. Try saving it as CSV from Excel.</p>`}
+}
+function buildPreview(rows){
+  const hdr=(rows[0]||[]).map(h=>String(h||'').toLowerCase().trim());
+  const find=(...ks)=>hdr.findIndex(h=>ks.some(k=>h.includes(k)));
+  const ix={name:find('name','item','product','model'),cat:find('categor','type'),brand:find('brand','make'),color:find('colour','color'),size:find('size'),sku:find('sku','code'),cost:find('cost','purchase','buy'),price:find('sell','price','mrp','rate'),stock:find('stock','qty','quantity'),reorder:find('reorder','min')};
+  if(ix.name<0){$('#imp').innerHTML='<p class="bad">Could not find a "Name" column in the first row. Use the template.</p>';return}
+  if(ix.price==ix.cost)ix.price=hdr.findIndex((h,k)=>k!=ix.cost&&h.includes('price'));
+  const num=v=>{const n=parseFloat(String(v??'').replace(/[₹,\s]/g,''));return isNaN(n)?0:n};
+  impRows=[];
+  rows.slice(1).forEach((r,k)=>{
+    const name=String(r[ix.name]??'').trim();if(!name)return;
+    const o={name,category:ix.cat>=0?String(r[ix.cat]??'').trim()||'Other':'Shoes',brand:ix.brand>=0?String(r[ix.brand]??'').trim():'',color:ix.color>=0?String(r[ix.color]??'').trim():'',size:ix.size>=0?String(r[ix.size]??'').trim():'',sku:ix.sku>=0?String(r[ix.sku]??'').trim():'',cost:ix.cost>=0?num(r[ix.cost]):0,price:ix.price>=0?num(r[ix.price]):0,stock:ix.stock>=0?num(r[ix.stock]):0,reorder:ix.reorder>=0?num(r[ix.reorder]):null};
+    o.exists=!!db.items.find(i=>ikeyOf(i)==ikey(o.name,o.brand,o.color,o.size));
+    o.warn=o.price<=0?'no selling price':o.cost>o.price?'cost > price':'';
+    impRows.push(o);
+  });
+  if(!impRows.length){$('#imp').innerHTML='<p class="bad">No item rows found.</p>';return}
+  $('#imp').innerHTML=`<div class="wrap"><table><tr><th>Product</th><th>Category</th><th>Size</th><th>SKU</th><th class="n">Cost</th><th class="n">Sell</th><th class="n">Stock</th><th>Action</th></tr>
+  ${impRows.map(o=>`<tr><td>${esc(grp(o))}</td><td>${esc(o.category)}</td><td>${esc(o.size)}</td><td>${esc(o.sku)}</td><td class="n">${money(o.cost)}</td><td class="n">${money(o.price)}</td><td class="n">${o.stock}</td><td>${o.exists?'Update + add stock':'New'} ${o.warn?`<span class="warn">⚠ ${o.warn}</span>`:''}</td></tr>`).join('')}</table></div>
+  <p><button class="b" onclick="confirmImport()">Import ${impRows.length} items</button> <button class="b g" onclick="impRows=[];$('#imp').innerHTML=''">Cancel</button></p>`;
+}
+function confirmImport(){
+  let add=0,upd=0;
+  impRows.forEach(o=>{
+    let i=db.items.find(x=>ikeyOf(x)==ikey(o.name,o.brand,o.color,o.size));
+    if(i){o.category&&(i.category=o.category);
+      if(o.stock&&o.cost>=0)i.cost=+(((i.stock*i.cost)+(o.stock*o.cost))/Math.max(1,i.stock+o.stock)).toFixed(2);else if(o.cost)i.cost=o.cost;
+      if(o.price)i.price=o.price;if(o.sku)i.sku=o.sku;if(o.reorder!==null)i.reorder=o.reorder;
+      i.stock+=o.stock;upd++;
+    }else{i={id:uid(),category:o.category,name:o.name,brand:o.brand,color:o.color,size:o.size,sku:o.sku,cost:o.cost,price:o.price,stock:o.stock,reorder:o.reorder??5};db.items.push(i);add++}
+    if(o.stock)db.moves.push({date:today(),itemId:i.id,qty:o.stock,note:'bulk import'});
+  });
+  save();impRows=[];render();alert(`Imported: ${add} new, ${upd} updated.`);
+}
+function addItem(){
+  const name=$('#in').value.trim();if(!name){alert('Enter the product name');return}
+  const brand=$('#ib').value.trim(),color=$('#iw').value.trim(),category=$('#ig').value.trim()||'Other';
+  const cost=+$('#ic').value,price=+$('#ip').value,reorder=+$('#ir').value||0,sku=$('#ik').value.trim(),def=+$('#is').value||0;
+  const txt=$('#iz').value.trim();
+  const sizes=txt?txt.split(/[,;]+/).map(t=>{const [z,q]=t.split(':');return {size:z.trim(),stock:q!==undefined&&q.trim()!==''?+q:def}}).filter(x=>x.size):[{size:'',stock:def}];
+  let add=0,upd=0;
+  sizes.forEach(z=>{
+    let i=db.items.find(x=>ikeyOf(x)==ikey(name,brand,color,z.size));
+    if(i){Object.assign(i,{cost,price,reorder,category,sku:sku||i.sku});upd++}
+    else{i={id:uid(),category,name,brand,color,size:z.size,sku,cost,price,stock:z.stock,reorder};db.items.push(i);add++;
+      if(i.stock)db.moves.push({date:today(),itemId:i.id,qty:i.stock,note:'opening'})}
+  });
+  save();render();alert(`${add} size(s) added, ${upd} updated (stock of existing sizes unchanged - use + Stock).`);
+}
+function addStock(id){
+  const i=item(id),q=+prompt(`Add how many pairs of "${dn(i)}"? (negative to correct)`,'0');
+  if(!q)return;const c=prompt('Cost price per unit for this batch (leave blank to keep ₹'+i.cost+')','');
+  if(c!==null&&c!==''&&+c>=0){ // weighted-average cost
+    i.cost=+(((i.stock*i.cost)+(q*+c))/Math.max(1,i.stock+q)).toFixed(2)}
+  i.stock+=q;db.moves.push({date:today(),itemId:id,qty:q,note:'restock'});save();render();
+}
+function delItem(id){if(confirm('Delete this item? Past sales keep their record.')){db.items=db.items.filter(i=>i.id!=id);save();render()}}
+
+// ----- history -----
+let hf=today();
+function hist(){
+  const list=db.sales.filter(s=>!hf||s.date==hf).slice().reverse(),t=sum(list);
+  return `<div class="row"><label>Date<input type="date" value="${hf}" onchange="hf=this.value;render()"></label><button class="b g" onclick="hf='';render()">All dates</button><button class="b g" onclick="csv()">Export CSV</button></div>
+  <div class="grid">${kpi('Sold',money(t.total))}${kpi('Profit',money(t.profit),'ok')}${kpi('UPI',money(t.upi))}${kpi('Cash',money(t.cash))}${kpi('Pending',money(t.credit),t.credit?'warn':'')}</div>
+  <div class="card wrap"><table><tr><th>Date</th><th>Salesman</th><th>Items</th><th class="n">Total</th><th class="n">Profit</th><th>Payment</th><th></th></tr>
+  ${list.map(s=>`<tr><td>${s.date} ${s.time||''}</td><td>${esc(s.salesman)}</td><td>${s.lines.map(l=>esc(l.name)+' ×'+l.qty).join(', ')}</td><td class="n">${money(saleTotal(s))}</td><td class="n ok">${money(saleProfit(s))}</td>
+  <td>UPI ${money(s.upi)} / Cash ${money(s.cash)}${s.credit?` / <span class="warn">Due ${money(s.credit)} <button class="b g sm" onclick="settle(${s.id})">Settle</button></span>`:''}</td>
+  <td><button class="b g sm" onclick="delSale(${s.id})">Void</button></td></tr>`).join('')||'<tr><td colspan=7 class="note">No sales.</td></tr>'}</table></div>`;
+}
+function delSale(id){
+  if(!confirm('Void this sale and return items to stock?'))return;
+  const s=db.sales.find(x=>x.id==id);s.lines.forEach(l=>{const i=item(l.itemId);if(i)i.stock+=l.qty});
+  db.sales=db.sales.filter(x=>x.id!=id);save();render();
+}
+function settle(id){
+  const s=db.sales.find(x=>x.id==id);
+  const a=+prompt(`Due ${money(s.credit)}. Amount received now?`,s.credit);if(!a||a<=0)return;
+  const m=(prompt('Received by (upi / cash)?','cash')||'').toLowerCase();if(m!='upi'&&m!='cash')return;
+  applyPay(s,Math.min(a,s.credit),m);save();render();
+}
+function applyPay(s,a,m){
+  a=+a.toFixed(2);s[m]+=a;s.credit=+(s.credit-a).toFixed(2);if(s.credit<0.01)s.credit=0;
+  (s.payments=s.payments||[]).push({date:today(),mode:m,amount:a});
+}
+// ----- pending by customer -----
+function pend(){
+  const g={};
+  db.sales.filter(s=>s.credit>0).forEach(s=>{const k=(s.customer||'(no name)').toLowerCase();(g[k]=g[k]||{name:s.customer||'(no name)',sales:[]}).sales.push(s)});
+  const list=Object.entries(g).map(([k,v])=>({k,...v,due:v.sales.reduce((a,s)=>a+s.credit,0)})).sort((a,b)=>b.due-a.due);
+  const all=list.reduce((a,c)=>a+c.due,0);
+  const col=db.sales.reduce((a,s)=>a+(s.payments||[]).filter(p=>p.date==today()).reduce((x,p)=>x+p.amount,0),0);
+  return `<div class="grid">${kpi('Total pending',money(all),all?'warn':'')}${kpi('Customers owing',list.length)}${kpi('Dues collected today',money(col),'ok')}</div>
+  ${list.map(c=>`<div class="card" style="margin-bottom:10px"><div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">${esc(c.name)} — <span class="warn">${money(c.due)}</span></h3>
+  <button class="b" data-k="${esc(c.k)}" onclick="receive(this.dataset.k)">Receive payment</button></div>
+  <div class="wrap"><table><tr><th>Date</th><th>Items</th><th class="n">Bill</th><th class="n">Due</th></tr>${c.sales.map(s=>`<tr><td>${s.date}</td><td>${s.lines.map(l=>esc(l.name)+' ×'+l.qty).join(', ')}</td><td class="n">${money(saleTotal(s))}</td><td class="n warn">${money(s.credit)}</td></tr>`).join('')}</table></div></div>`).join('')||'<div class="card note">No pending payments. To record one, choose "Pay later / part pending" in New Sale and enter the customer name.</div>'}`;
+}
+function receive(k){
+  const bills=db.sales.filter(s=>s.credit>0&&(s.customer||'(no name)').toLowerCase()==k).sort((a,b)=>a.id-b.id);
+  const due=bills.reduce((a,s)=>a+s.credit,0);
+  let a=+prompt(`${bills[0].customer||'Customer'} owes ${money(due)}. Amount received now? (partial is fine)`,due);
+  if(!a||a<=0)return;if(a>due){alert('More than the amount due.');return}
+  const m=(prompt('Received by (upi / cash)?','cash')||'').toLowerCase();if(m!='upi'&&m!='cash')return;
+  for(const s of bills){if(a<=0)break;const x=Math.min(a,s.credit);applyPay(s,x,m);a-=x}
+  save();render();
+}
+function csv(){
+  const rows=[['Date','Time','Salesman','Customer','Items','Discount','Total','Profit','UPI','Cash','Pending']];
+  db.sales.forEach(s=>rows.push([s.date,s.time,s.salesman,s.customer,s.lines.map(l=>l.name+' x'+l.qty+' @'+l.price).join('; '),s.discount,saleTotal(s),saleProfit(s),s.upi,s.cash,s.credit]));
+  dl('sales.csv',rows.map(r=>r.map(c=>'"'+String(c??'').replace(/"/g,'""')+'"').join(',')).join('\n'),'text/csv');
+}
+function dl(name,txt,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click()}
+
+// ----- forecast -----
+function fc(){
+  const f=forecast(7);
+  if(!f)return `<div class="card">Record some sales first — the forecast learns from your daily history.</div>`;
+  const days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],mx=Math.max(1,...f.res.map(x=>x.total));
+  const wk=f.res.reduce((a,x)=>({t:a.t+x.total,p:a.p+x.profit}),{t:0,p:0});
+  const adv=stockAdvice();
+  return `<div class="grid">${kpi('Expected next 7 days sales',money(wk.t))}${kpi('Expected profit',money(wk.p),'ok')}${kpi('Tomorrow',money(f.res[0].total))}${kpi('Recent trend',(f.growth>=0?'+':'')+Math.round(f.growth*100)+'%',f.growth>=0?'ok':'bad')}</div>
+  <div class="two"><div class="card"><h3>Daily forecast</h3><div class="bars">${f.res.map(x=>`<div title="${money(x.total)}"><i class="f" style="height:${x.total/mx*100}%"></i>${days[x.dow]}</div>`).join('')}</div>
+  <table style="margin-top:8px"><tr><th>Date</th><th class="n">Sales</th><th class="n">Profit</th></tr>${f.res.map(x=>`<tr><td>${days[x.dow]} ${x.date}</td><td class="n">${money(x.total)}</td><td class="n ok">${money(x.profit)}</td></tr>`).join('')}</table>
+  <p class="note">Based on ${f.span} day(s) of history: ${f.method}. It's an estimate — accuracy improves with more days of data.</p></div>
+  <div class="card"><h3>Restock advice (next 7 days)</h3>${adv.length?`<table><tr><th>Item</th><th class="n">Sells/day</th><th class="n">Stock lasts</th><th class="n">Order</th></tr>${adv.map(x=>`<tr><td>${esc(dn(x.i))}</td><td class="n">${x.rate.toFixed(1)}</td><td class="n ${x.left!==null&&x.left<7?'bad':''}">${x.left===null?'-':x.left.toFixed(1)+' d'}</td><td class="n"><b>${x.need||'-'}</b></td></tr>`).join('')}</table>`:'<p class="note">No sales in last 14 days.</p>'}</div></div>`;
+}
+
+// ----- settings -----
+function set(){
+  return `<div class="card"><h3>Salesmen</h3><div class="row">${db.salesmen.map((n,k)=>`<span class="pill">${esc(n)} <a href="#" onclick="rmSm(${k});return false">✕</a></span>`).join(' ')}</div>
+  <div class="row"><label>New salesman<input id="nsm"></label><button class="b" onclick="addSm()">Add</button></div></div>
+  <div class="card" style="margin-top:14px"><h3>Backup</h3><p class="note">Data is stored in this browser only. Download a backup regularly.</p>
+  <button class="b" onclick="dl('store-backup-'+today()+'.json',JSON.stringify(db),'application/json')">Download backup</button>
+  <input type="file" id="rf" accept=".json" class="hide" onchange="restore(this)"><button class="b g" onclick="$('#rf').click()">Restore backup</button></div>`;
+}
+function addSm(){const n=$('#nsm').value.trim();if(n&&!db.salesmen.includes(n)){db.salesmen.push(n);save();render()}}
+function rmSm(k){if(db.salesmen.length>1){db.salesmen.splice(k,1);save();render()}}
+function restore(el){const f=el.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.items||!d.sales)throw 0;if(confirm('Replace current data with backup?')){db=d;save();render()}}catch(e){alert('Invalid backup file')}};r.readAsText(f)}
+
+render();
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+</script>
+</body>
+</html>
