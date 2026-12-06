@@ -1,6 +1,6 @@
 {
- "name": "Store Tracker",
- "short_name": "Store",
+ "name": "Naidu Gari Shop",
+ "short_name": "Naidu Shop",
  "start_url": "./index.html",
  "scope": "./",
  "display": "standalone",
