@@ -45,10 +45,11 @@ button.sm{padding:3px 8px;font-size:12px}
 .hide{display:none}
 .note{color:var(--mut);font-size:12px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;overflow:auto;padding:10px}
+.hb{background:rgba(255,255,255,.2);color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:6px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer}
 </style>
 </head>
 <body>
-<header id="hd">🏪 Store Tracker</header>
+<header id="hd" style="display:flex;justify-content:space-between;align-items:center">🏪 Store Tracker</header>
 <nav id="nav"></nav>
 <main id="main"></main>
 
@@ -58,7 +59,7 @@ const KEY='storeTrackerV1';
 let db;
 try{db=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){db=null}
 db=db||{items:[],sales:[],salesmen:['Salesman 1'],moves:[],seq:1};
-function fixDb(){db.settings=Object.assign({shop:'Naidu Sir',phone:'',cc:'91',earn:2,cap:50,csr:1},db.settings||{});db.cust=db.cust||{};if(['My Store','Naidu Gari Shop - Variety Shoe Mart'].includes(db.settings.shop))db.settings.shop='Naidu Sir'}
+function fixDb(){db.settings=Object.assign({shop:'Naidu Sir',phone:'',cc:'91',earn:2,cap:50,csr:1,lockPrice:true},db.settings||{});db.cust=db.cust||{};if(['My Store','Naidu Gari Shop - Variety Shoe Mart'].includes(db.settings.shop))db.settings.shop='Naidu Sir'}
 fixDb();
 const ph=v=>{v=String(v||'').replace(/\D/g,'');return v.length>=10?v.slice(-10):''};
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}};
@@ -120,11 +121,53 @@ function stockAdvice(){
 }
 
 // ---------- ui ----------
-const tabs={dash:'Dashboard',sell:'New Sale',inv:'Inventory',hist:'Sales History',pend:'Pending',cust:'Customers',fc:'Forecast',set:'Settings'};
-let tab='dash',cart=[];
-function nav(){$('#hd').textContent='🏪 '+db.settings.shop;document.title=db.settings.shop;$('#nav').innerHTML=Object.entries(tabs).map(([k,v])=>`<button class="${k==tab?'on':''}" onclick="go('${k}')">${v}</button>`).join('')}
-function go(t){tab=t;render()}
-function render(){nav();$('#main').innerHTML=({dash,sell,inv,hist,pend,cust:custTab,fc,set})[tab]();if(tab=='sell')updCart()}
+const tabs={dash:'Dashboard',sell:'New Sale',find:'Find Stock',today:"Today's Sales",inv:'Inventory',hist:'Sales History',pend:'Pending',cust:'Customers',fc:'Forecast',set:'Settings'};
+const SALES_TABS=['sell','find','today'];
+const hashPin=p=>{let h=5381;for(const c of 'ns|'+p)h=((h<<5)+h+c.charCodeAt(0))>>>0;return String(h)};
+let owner=!db.settings.pin;
+let tab=owner?'dash':'sell',cart=[];
+const allowed=t=>owner||SALES_TABS.includes(t);
+function nav(){
+  const st=db.settings;document.title=st.shop;
+  $('#hd').innerHTML=`<span>🏪 ${esc(st.shop)}${!owner?' <small style="opacity:.8">· Salesman</small>':''}</span>${st.pin?`<button class="hb" onclick="${owner?'lockApp()':'askPin()'}">${owner?'🔓 Lock':'🔒 Owner login'}</button>`:''}`;
+  $('#nav').innerHTML=Object.entries(tabs).filter(([k])=>allowed(k)).map(([k,v])=>`<button class="${k==tab?'on':''}" onclick="go('${k}')">${v}</button>`).join('');
+}
+function go(t){if(allowed(t)){tab=t;render()}}
+function lockApp(){owner=false;tab='sell';cart=[];render()}
+function getModal(){let m=$('#modal');if(!m){m=document.createElement('div');m.id='modal';m.className='modal';document.body.appendChild(m)}m.classList.remove('hide');return m}
+function askPin(){
+  getModal().innerHTML=`<div class="card" style="max-width:320px;margin:60px auto"><h3>Owner login</h3><div class="row"><label>Enter owner PIN<input id="pin" type="password" inputmode="numeric" maxlength="6" style="width:140px" onkeydown="if(event.key=='Enter')checkPin()"></label></div><div id="pe" class="bad"></div><button class="b" onclick="checkPin()">Unlock</button> <button class="b g" onclick="$('#modal').classList.add('hide')">Cancel</button></div>`;
+  setTimeout(()=>$('#pin')&&$('#pin').focus(),50);
+}
+function checkPin(){
+  if(hashPin($('#pin').value.trim())==db.settings.pin){owner=true;$('#modal').classList.add('hide');tab='dash';render()}
+  else{$('#pe').textContent='Wrong PIN';$('#pin').value=''}
+}
+function setPin(){const v=$('#pn').value.trim();if(!/^\d{4,6}$/.test(v)){alert('PIN must be 4 to 6 digits');return}db.settings.pin=hashPin(v);save();alert('Owner PIN set. Tap "Lock" at the top to hand the phone to your salesman.');render()}
+function removePin(){if(confirm('Remove the owner PIN? Anyone will get full access.')){delete db.settings.pin;save();render()}}
+// ----- find stock (salesman) -----
+let fq='',fcat='';
+function findTab(){
+  return `<div class="row"><label>Search<input id="fq" value="${esc(fq)}" oninput="fq=this.value;fres()" placeholder="brand, name, color, size..." style="width:230px"></label>
+  <label>Category<select id="fg" onchange="fcat=this.value;fres()"><option value="">All</option>${cats().filter(c=>db.items.some(i=>(i.category||'Other')==c)).map(c=>`<option ${c==fcat?'selected':''}>${esc(c)}</option>`).join('')}</select></label></div><div id="fr"></div>`;
+}
+function fres(){
+  const terms=fq.toLowerCase().split(/\s+/).filter(Boolean),g={};
+  db.items.filter(i=>(!fcat||(i.category||'Other')==fcat)&&terms.every(t=>[i.category,i.brand,i.name,i.color,i.size,i.sku].join(' ').toLowerCase().includes(t))).forEach(i=>{(g[grp(i)+'|'+(i.category||'Other')]=g[grp(i)+'|'+(i.category||'Other')]||[]).push(i)});
+  const rows=Object.values(g).sort((a,b)=>grp(a[0]).localeCompare(grp(b[0])));
+  $('#fr').innerHTML=rows.length?`<div class="card wrap"><table><tr><th>Product</th><th class="n">Price</th><th>Sizes (pairs in stock)</th></tr>${rows.map(v=>{
+    const pr=[...new Set(v.map(i=>i.price))].sort((a,b)=>a-b),tot=v.reduce((a,i)=>a+i.stock,0);
+    return `<tr><td><b>${esc(grp(v[0]))}</b><br><span class="note">${esc(v[0].category||'Other')}</span></td><td class="n">${pr.length>1?money(pr[0])+' - '+money(pr[pr.length-1]):money(pr[0])}</td>
+    <td style="white-space:normal">${v.sort(sizeSort).map(i=>`<span class="pill" style="margin:1px;${i.stock<=0?'background:#fed7d7;color:#c53030':''}">${esc(i.size||'-')}: ${i.stock}</span>`).join(' ')} <span class="note">total ${tot}</span></td></tr>`}).join('')}</table></div>`:'<div class="card note">No matching items.</div>';
+}
+// ----- today's sales (salesman) -----
+function todayTab(){
+  const list=db.sales.filter(s=>s.date==today()).slice().reverse(),t=sum(list);
+  return `<div class="grid">${kpi("Today's sales",money(t.total))}${kpi('Via UPI',money(t.upi))}${kpi('Via Cash',money(t.cash))}${kpi('Bills',t.n)}</div>
+  <div class="card wrap"><table><tr><th>Time</th><th>Items</th><th>Customer</th><th class="n">Total</th><th class="n">Paid</th><th></th></tr>
+  ${list.map(s=>`<tr><td>${s.time||''}</td><td style="white-space:normal">${s.lines.map(l=>esc(l.name)+(l.qty>1?' ×'+l.qty:'')).join(', ')}</td><td>${esc(s.customer||'')}</td><td class="n">${money(saleTotal(s))}</td><td class="n">${money(s.upi+s.cash)}${s.credit?`<br><span class="warn">due ${money(s.credit)}</span>`:''}</td><td><button class="b g sm" onclick="showBill(${s.id})">Bill</button></td></tr>`).join('')||'<tr><td colspan=6 class="note">No sales yet today.</td></tr>'}</table></div>`;
+}
+function render(){if(!allowed(tab))tab='sell';nav();$('#main').innerHTML=({dash,sell,find:findTab,today:todayTab,inv,hist,pend,cust:custTab,fc,set})[tab]();if(tab=='sell')updCart();if(tab=='find')fres()}
 const kpi=(l,v,c='')=>`<div class="card kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
 
 function dash(){
@@ -171,7 +214,7 @@ function pickSize(){
   const v=db.items.filter(i=>grp(i)==$('#si').value&&(!$('#sg').value||(i.category||'Other')==$('#sg').value)).sort(sizeSort);
   $('#ss').innerHTML=v.map(i=>`<option value="${i.id}">${esc(i.size||'-')} (${i.stock} left)</option>`).join('');pickItem();
 }
-function pickItem(){const i=item($('#ss').value);if(i)$('#sp').value=i.price}
+function pickItem(){const i=item($('#ss').value);if(i)$('#sp').value=i.price;if($('#sp'))$('#sp').readOnly=!owner&&db.settings.lockPrice}
 function addLine(){
   const i=item($('#ss').value),q=+$('#sq').value,p=+$('#sp').value;
   if(!i||q<=0||p<0)return;
@@ -194,7 +237,7 @@ function updCart(){
    <div id="wal" style="font-weight:600"></div>
    <div class="row" id="redrow"><label>Use points<input id="rp" type="number" min="0" value="0" oninput="calc()" style="width:90px"></label><span class="note" id="rmax"></span></div></div>
   <div class="row"><label class="${db.salesmen.length==1?'hide':''}">Salesman<select id="sm">${db.salesmen.map(n=>`<option>${esc(n)}</option>`).join('')}</select></label>
-  <label>Discount ₹<input id="sd" type="number" min="0" value="0" style="width:80px" oninput="calc()"></label>
+  <label class="${!owner&&db.settings.lockPrice?'hide':''}">Discount ₹<input id="sd" type="number" min="0" value="0" style="width:80px" oninput="calc()"></label>
   <label>Amount received via<select id="pm" onchange="calc()"><option value="cash">Cash</option><option value="upi">UPI</option><option value="split">Both (UPI + Cash)</option><option value="credit">Pay later / part pending</option></select></label></div>
   <div class="row" id="splitbox"><label>UPI ₹<input id="su" type="number" min="0" step="any" style="width:100px" oninput="calc(1)"></label><label>Cash ₹<input id="sc" type="number" min="0" step="any" style="width:100px" oninput="calc(2)"></label></div>
   <h3>Total: <span id="tot">${money(sub)}</span></h3><div id="chk" class="note"></div>
@@ -281,7 +324,7 @@ function showBill(id,fresh){
   <button class="b g" onclick="closeBill(${fresh?1:0})">Close</button></div>`;
   m.classList.remove('hide');
 }
-function closeBill(fresh){$('#modal').classList.add('hide');if(fresh)go('dash')}
+function closeBill(fresh){$('#modal').classList.add('hide');if(fresh)go(owner?'dash':'sell')}
 function shareBill(id,how){
   const s=db.sales.find(x=>x.id==id),t=billText(s);
   if(how=='wa')window.open(waUrl(s.phone,t),'_blank');
@@ -516,6 +559,10 @@ function set(){
   <label>Max % of a bill payable by points<input id="st5" type="number" min="0" max="100" value="${st.cap}" style="width:90px"></label>
   <label>CSR share of each sale (%)<input id="st6" type="number" step="any" min="0" value="${st.csr}" style="width:90px"></label>
   <button class="b" onclick="saveSt()">Save</button></div><p class="note">1 point = ₹1. Example: 2% cashback on a ₹2,000 bill gives 40 points.</p></div>
+  <div class="card" style="margin-top:14px"><h3>Salesman access</h3>
+  <p class="note">${st.pin?'Owner PIN is set. Tap <b>Lock</b> at the top before handing the phone to your salesman — he will only see New Sale, Find Stock and Today\'s Sales.':'Set a PIN to lock the app for your salesman. Without a PIN, everyone sees everything.'}</p>
+  <div class="row"><label>${st.pin?'New owner PIN':'Owner PIN (4-6 digits)'}<input id="pn" type="password" inputmode="numeric" maxlength="6" style="width:120px"></label><button class="b" onclick="setPin()">${st.pin?'Change PIN':'Set PIN'}</button>${st.pin?'<button class="b g" onclick="removePin()">Remove PIN</button>':''}</div>
+  <label class="note"><input type="checkbox" ${st.lockPrice?'checked':''} onchange="db.settings.lockPrice=this.checked;save()"> Salesman cannot change price or give discount</label></div>
   <div class="card" style="margin-top:14px"><h3>Salesmen</h3><div class="row">${db.salesmen.map((n,k)=>`<span class="pill">${esc(n)} <a href="#" onclick="rmSm(${k});return false">✕</a></span>`).join(' ')}</div>
   <div class="row"><label>New salesman<input id="nsm"></label><button class="b" onclick="addSm()">Add</button></div></div>
   <div class="card" style="margin-top:14px"><h3>Backup</h3><p class="note">Data is stored in this browser only. Download a backup regularly.</p>
