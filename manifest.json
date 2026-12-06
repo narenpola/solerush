@@ -1,6 +1,6 @@
 {
- "name": "Naidu Gari Shop",
- "short_name": "Naidu Shop",
+ "name": "Naidu Sir",
+ "short_name": "Naidu Sir",
  "start_url": "./index.html",
  "scope": "./",
  "display": "standalone",
